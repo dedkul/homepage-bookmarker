@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Lumen · Louver</title>
+<link rel="icon" href="../extension/icons/icon32.png">
+<style>
+@font-face{font-family:Geist;src:url(../extension/fonts/geist.woff2);font-weight:100 900}
+@font-face{font-family:Clock;src:url(../extension/fonts/geist-serif.woff2)}
+*{box-sizing:border-box}
+body{margin:0;color:#17211a;background:#f6f7ee;font:500 18px Geist,system-ui}
+main{max-width:1600px;margin:auto}
+img{display:block;width:100%}
+a{color:inherit;text-underline-offset:5px}
+header,footer,.line{display:flex;align-items:center;justify-content:space-between;padding:28px 4%;gap:16px;flex-wrap:wrap}
+header img{width:130px}
+.hero{display:block}
+.pair{display:grid;grid-template-columns:1fr 1fr}
+.pair>a,.type{display:grid;place-items:center;aspect-ratio:1.65}
+.lime{background:#e0fa86}
+.ink{background:#17211a;color:#e0fa86}
+.pair a img{width:68%}
+.pair a.symbol img{width:33%}
+.type{padding:8%;align-content:space-between;justify-items:start}
+.type b{font:400 clamp(48px,10vw,165px)/1 Clock;letter-spacing:-.055em}
+.type strong{font:560 clamp(42px,7vw,100px)/1 Geist;letter-spacing:-.055em}
+.type span{font-size:clamp(13px,1.4vw,22px)}
+.palette{display:grid;grid-template-columns:repeat(4,1fr)}
+.palette div{padding:22% 12% 10%}
+.palette small{display:block;margin-top:6px;font-weight:400}
+.proof{display:flex;gap:26px;align-items:center}
+.proof img{width:auto}
+.line{border-top:1px solid #17211a22}
+.gallery{display:grid;grid-template-columns:1fr 1fr;gap:10px;padding:0 4% 4%}
+.gallery a:first-child{grid-column:1/-1}
+footer{background:#17211a;color:#e0fa86}
+@media(max-width:720px){.pair,.gallery{grid-template-columns:1fr}.palette{grid-template-columns:1fr 1fr}body{font-size:14px}.type{aspect-ratio:2}header img{width:100px}}
+</style>
+<main>
+<header><a href="brand/logo-ink.svg"><img src="brand/logo-ink.svg" alt="Lumen"></a><span>Louver &nbsp; / &nbsp; Visual identity</span></header>
+<a class="hero" href="promo-1400x560.png"><img src="promo-1400x560.png" alt="Lumen across sunlit hills"></a>
+<div class="pair">
+<a class="symbol ink" href="brand/mark-lime.svg"><img src="brand/mark-lime.svg" alt="Five blades of light"></a>
+<a class="lime" href="brand/logo-ink.svg"><img src="brand/logo-ink.svg" alt="Lumen on lime"></a>
+</div>
+<div class="line"><span>Chrome icons &nbsp; / &nbsp; 16, 32, 48 and 128 px</span>
+<div class="proof">
+<img src="../extension/icons/icon16.png" alt="16 px"><img src="../extension/icons/icon32.png" alt="32 px"><img src="../extension/icons/icon48.png" alt="48 px"><img src="../extension/icons/icon128.png" alt="128 px">
+</div></div>
+<div class="palette">
+<div class="ink">Pine<small>#17211A</small></div><div class="lime">Lime<small>#E0FA86</small></div><div style="background:#d3dbcc">Sage<small>#D3DBCC</small></div><div>Paper<small>#F6F7EE</small></div>
+</div>
+<div class="pair">
+<div class="type"><strong>New tab</strong><span>Geist &nbsp; / &nbsp; Interface and brand</span></div>
+<div class="type ink"><b>7:15</b><span>Geist Serif &nbsp; / &nbsp; Clock</span></div>
+</div>
+<div class="line">Chrome Web Store &nbsp; / &nbsp; Screenshots <a href="brand/hills.png">Hills wallpaper ↗</a></div>
+<div class="gallery">
+<a href='screenshots/1-home.png'><img src='screenshots/1-home.png' alt='1-home'></a>
+<a href='screenshots/2-background.png'><img src='screenshots/2-background.png' alt='2-background'></a>
+<a href='screenshots/3-focus.png'><img src='screenshots/3-focus.png' alt='3-focus'></a>
+<a href='screenshots/4-notes.png'><img src='screenshots/4-notes.png' alt='4-notes'></a>
+<a href='screenshots/5-dock.png'><img src='screenshots/5-dock.png' alt='5-dock'></a>
+</div><footer><a href="brand/avatar.png">Avatar</a><a href="brand/social.png">Social preview</a><a href="brand/banner.png">Banner</a><a href="promo-440x280.png">Small store tile</a><a href="brand/icon.svg">Icon SVG</a></footer></main></html>

@@ -368,3 +368,38 @@ Asked for: Momentum Plus's focus features (Pomodoro, count up, sounds, focus sta
 - **General**: Reduce visual effects (no blur, glass, fades or animation), applied by the boot script before first paint; keyboard shortcuts listed.
 - **Settings sidebar** grouped: Appearance (Layout, Background), Home page (Today, Favorites, Search, Weather), Productivity (Focus, Notes), General.
 - Left out on purpose: site blocker (needs host access to every site), calendar and task-app integrations (accounts and OAuth), AI. They conflict with "your data stays yours" and would need broad permissions.
+
+## v0.10.1 · Edge cases (2026-12-22)
+In the prototype and the extension. No new features.
+- **The brand is the calm one-second glance** (Ashish's call). Mantra and main focus are now off by default, for new users and for anyone updating from 0.1.0; both stay in Settings > Today. *Supersedes* the v0.10 defaults.
+- **Tabs no longer overwrite each other.** Each open tab saved its whole copy of the state, so an old tab could wipe notes written in a newer one. A tab now takes in what others saved before it saves again. Which wallpaper is up, and whether Notes is open, stay per tab.
+- **Typing is saved when you leave**, not only 300 ms after the last key. Redraws (a timer, midnight, another tab) keep half-typed text, the caret and the Notes scroll position.
+- **A Pomodoro set ends after the long break.** *Why:* "Start the next round by itself" never stopped, so a forgotten timer chimed and logged focus all night. A round found more than 10 minutes after it ended (computer asleep, browser closed) counts on the day it ended and the timer goes idle.
+- **Timer fixes:** the countdown froze when a round ended in the open tab; changing the round length mid-round logged the wrong minutes; a break waiting to start was called "Paused"; hiding the timer left it running; the chime ignored the volume.
+- **Favorites:** `localhost` works (over http), names come out right for addresses like abc.net.au, two pages that differ only by port, query or # are not duplicates, only http(s) is accepted, emoji names keep their emoji.
+- **Weather older than three hours is hidden** and refreshed when you return to the tab.
+- **Full storage** drops the painted-photo cache and tries again before reporting a failure.
+- **Short windows** get a smaller clock, so the dock never covers the search bar. The mantra is truly centered in Dock and Strip.
+- **Chrome 116 or newer is required** (`minimum_chrome_version`), because the sounds need it. Older browsers keep the version they have.
+
+## v0.11 · Notes sidebar, real sounds, endless wallpaper search (2026-12-26) · extension 0.3.0
+In the prototype and the extension.
+- **Notes slides in from the right as a tall overlay**, opened from its button or with N. It starts under the top buttons and leaves a gap at the bottom; the page behind it doesn't move. It shares that side with the timer, so one closes the other, and new tabs start without it. *Why:* a pop-up is cramped for a list you keep. A first version pushed the page aside; Ashish rejected it because everything shrank and moved.
+- **The Lumen wordmark is out of Settings.** *Why:* lime clashed with the dark window.
+- **Rain, ocean and a new stream are real recordings** (CC0, credited in `extension/licenses/sounds.txt`), cut to 44-second loops with the harsh top end softened, about 1.2 MB in all. Brown, pink and white noise are still generated, but softer, in stereo and with a crossfaded loop. *Why:* the old rain was filtered noise and sounded like TV static, and every loop dipped to silence every 8 seconds. *Supersedes* "no files, no licences" (v0.10).
+- **Volume uses the same slider as Settings**, and halfway now sounds like half.
+- **Clock spacing:** Geist Serif went from −.035em to +.015em, and the clock uses each digit's own width. *Why:* fixed-width digits left wide gaps around a 1 and none around a 4. Running timers keep fixed widths so they don't shake.
+- **Wallpaper search keeps loading as you scroll**, to the end of the results. Picking a photo no longer redraws the list or loses your place. If the shared search limit is hit, it stops and offers "Try again".
+- **Add a wallpaper by its link:** paste an Unsplash or Wallhaven link into the search bar or My photos, or drag the image in. Lumen fetches the full-size original and keeps the photographer's credit. Links it can't use, photos not marked safe for work, removed photos, repeats and a full set each say what is wrong.
+- **Edge cases:** the big clock could run under the favorites in Editorial (narrow windows, and timers over an hour); a wallpaper its site has removed left a blank page, now it moves to the next one; switching sounds quickly leaves only the last one playing.
+- The photo proxy takes `page` and `id`. Deployed on 2026-12-26; older versions keep working with it.
+
+## Louver · Lumen’s visual identity
+
+![Original store icon, Dawn study and selected Louver icon](images/lumen-evolution.png)
+
+The launch icon paired a serif L with an amber glow. At toolbar size the glow disappeared. Dawn combined a rounded L and a sun, but the result felt too literal. Ashish chose Louver from four monochrome studies after comparing them at 16, 24 and 32 pixels.
+
+Five blades spread from a single corner like light through blinds. The gaps widen toward the edge so the silhouette reads at small sizes. Pine and lime carry through the Chrome icon and store artwork. (Settings had the wordmark until v0.11; lime clashed with the dark window.) The new tab itself stays clear so each person’s wallpaper sets the tone.
+
+[Current artwork and export instructions](../store/brand/README.md)

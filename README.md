@@ -1,8 +1,10 @@
-# Lumen
+![Lumen](store/promo-1400x560.png)
 
-A calm, fast new tab for Chrome. Your favorite sites, a clock, notes, and a wallpaper you choose. Nothing else.
+A customizable new tab for Chrome. Choose a background, keep your favorite sites close, take notes and start a focus session.
 
 **[Install Lumen from the Chrome Web Store](https://chromewebstore.google.com/detail/lumen/ecdbhfddeonipoefmdmgnimnildbpbif)**
+
+![A Lumen new tab with the Hills wallpaper and a bottom dock](store/screenshots/1-home.png)
 
 ## Why it exists
 Nobody stares at a new tab. You glance at it for a second before you type. Lumen is designed for that glance, and that one idea set three rules:
@@ -19,6 +21,7 @@ Nobody stares at a new tab. You glance at it for a second before you type. Lumen
 - Optional weather, from [Open-Meteo](https://open-meteo.com/)
 - Notes with tasks (`[ ]`), toggles (`>`), headings (`#`) and saved links
 - Backgrounds: solid colours, or photos from Unsplash and Wallhaven search and your own uploads, shuffled from a set of up to 10
+- Pomodoro and count-up timers, ambient sounds and a weekly focus summary
 - Frosted, liquid or solid surfaces
 
 ## Privacy
@@ -36,10 +39,11 @@ No accounts, no analytics, no ads. Notes, settings, past searches and uploaded p
 | `extension/` | The Manifest V3 extension: plain HTML, CSS and JS with no build step |
 | `proxy/` | The photo-search proxy: two Vercel functions, Unsplash (keeps the API key off the extension) and Wallhaven (its API has no CORS) |
 | `prototypes/` | The HTML prototype the extension was ported from. Run `python3 serve.py` inside it, then open http://localhost:5173 |
+| [Visual identity](store/brand/README.md) | Louver artwork, store exports and capture instructions |
 | `docs/design-log.md` | Every design decision and the reasoning behind it |
 
 ## How it was made
-Lumen was designed in the browser: the HTML prototype, not Figma, became the source of truth, because Figma couldn't show the details that matter on a page you see for one second. It was built with [Claude](https://claude.com/claude-code) as an AI pair. I set the direction, judged what came back and rejected what didn't meet the bar.
+Lumen was designed in the browser: the HTML prototype, not Figma, became the source of truth, because Figma couldn't show the details that matter on a page you see for one second. It was built with [Claude](https://claude.com/claude-code) as an AI pair. I worked with Codex on the Louver identity and store artwork. I set the direction, judged what came back and rejected what didn't meet the bar.
 
 - [Design log](docs/design-log.md)
 - [Figma explorations](https://www.figma.com/design/XVdKJ8do088Mqgk2yfAEHV): the shipped product was designed in the browser, so these screens are explorations, not the spec.

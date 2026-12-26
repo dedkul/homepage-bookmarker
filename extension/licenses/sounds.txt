@@ -1,0 +1,7 @@
+Lumen's rain, ocean and stream sounds are edited from recordings released under
+Creative Commons Zero (CC0 1.0, https://creativecommons.org/publicdomain/zero/1.0/).
+Credit is not required; thank you to the people who recorded them.
+
+rain.ogg    Light rain in a field of bananas trees, by felix.blume   https://freesound.org/people/felix.blume/sounds/512334
+ocean.ogg   Beach Waves 04, by DylanTheFish                          https://freesound.org/people/DylanTheFish/sounds/463250
+stream.ogg  small stream forest, by Yuval                            https://freesound.org/people/Yuval/sounds/197023

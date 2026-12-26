@@ -5,6 +5,7 @@
 const OFFSCREEN = 'offscreen.html';
 let creating = null;
 async function ensureOffscreen() {
+  if (creating) return creating; // it exists while still loading, but can't hear messages yet
   const open = await chrome.runtime.getContexts({ contextTypes: ['OFFSCREEN_DOCUMENT'] });
   if (open.length) return;
   creating ||= chrome.offscreen.createDocument({ url: OFFSCREEN, reasons: ['AUDIO_PLAYBACK'], justification: 'Plays focus sounds and the end-of-timer chime after the new tab is closed.' })
