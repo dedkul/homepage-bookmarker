@@ -5,8 +5,8 @@
    touch the page or lumen.js's state: settings are read straight from storage. */
 
 const FOCUS_DEF = { work: 25, short: 5, long: 15, rounds: 4, auto: true, chime: true, big: true, sound: 'off', vol: 0.5, withTimer: true };
-// The extension swaps chime for one that plays in its offscreen page (see platform code in lumen.js).
-const focusHooks = { chime: () => chime() };
+// The extension swaps these for ones that play in its offscreen page (see platform code in lumen.js).
+const focusHooks = { chime: () => chime(), stop: () => { stopSound(); store.set('lumen.playing', 'off'); } };
 const T_KEY = 'lumen.timer', LOG_KEY = 'lumen.flog';
 const store = {
   get(k) { try { return JSON.parse(localStorage.getItem(k) || 'null'); } catch (e) { return null; } },
@@ -18,20 +18,24 @@ const dayKey = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1
 /* ---------- Timer ----------
    One timer shared by every Lumen tab through localStorage. kind: pomo (Pomodoro) or up (count up).
    Pomodoro running: end is when the phase ends; paused: left is what remains. Count up running:
-   start + acc; paused: acc. id changes on every transition, so two tabs can't apply the same one twice. */
-const T_IDLE = { kind: 'pomo', phase: 'work', round: 1, run: false, left: null, end: 0, start: 0, acc: 0, id: 0 };
+   start + acc; paused: acc. len is how long this phase was when it started, so changing the setting
+   mid-round doesn't change what gets logged. id changes on every transition, so two tabs can't apply the same one twice. */
+const T_IDLE = { kind: 'pomo', phase: 'work', round: 1, run: false, left: null, end: 0, len: 0, start: 0, acc: 0, id: 0 };
 const tGet = () => ({ ...T_IDLE, ...(store.get(T_KEY) || {}) });
 const tPut = (t) => { t.id = Date.now() + Math.random(); store.set(T_KEY, t); return t; };
 const phaseLen = (t, c = fcfg()) => (t.phase === 'work' ? c.work : t.phase === 'short' ? c.short : c.long) * 60e3;
+const tLen = (t, c) => t.len || phaseLen(t, c);
 const tLeft = (t, c) => Math.max(0, t.run ? t.end - Date.now() : t.left ?? phaseLen(t, c));
 const tUp = (t) => t.acc + (t.run ? Date.now() - t.start : 0);
 // Active: running, or paused partway. An untouched timer is idle and the clock shows the time.
 const tActive = (t) => t.run || (t.kind === 'up' ? t.acc > 0 : t.left != null || t.phase !== 'work' || t.round > 1);
-const tWorked = (t, c) => (t.kind === 'up' ? tUp(t) : t.phase === 'work' ? phaseLen(t, c) - tLeft(t, c) : 0);
+// Held: stopped partway. A phase that is waiting to be started is not "paused".
+const tHeld = (t) => !t.run && (t.kind === 'up' ? t.acc > 0 : t.left != null);
+const tWorked = (t, c) => (t.kind === 'up' ? tUp(t) : t.phase === 'work' ? tLen(t, c) - tLeft(t, c) : 0);
 
-function logFocus(ms) {
+function logFocus(ms, day = new Date()) {
   const min = Math.floor(ms / 60e3); if (min < 1) return;
-  const log = store.get(LOG_KEY) || {}, k = dayKey();
+  const log = store.get(LOG_KEY) || {}, k = dayKey(day);
   log[k] = (log[k] || 0) + min;
   // Keep about a year; the stats only look back a week, but a year is cheap and nice to have later.
   const keys = Object.keys(log).sort(); while (keys.length > 400) delete log[keys.shift()];
@@ -51,26 +55,32 @@ function fmtTimer(ms) {
 }
 const nextPhase = (t, c) => (t.phase !== 'work' ? { phase: 'work', round: t.phase === 'long' ? 1 : t.round + 1 } : t.round >= c.rounds ? { phase: 'long', round: t.round } : { phase: 'short', round: t.round });
 
-// Moves a finished Pomodoro phase on. Runs under a lock so only one tab (or the offscreen page) applies it.
+/* Moves a finished Pomodoro phase on. Runs under a lock so only one tab (or the offscreen page) applies it.
+   The long break ends the set: the timer then waits, or a forgotten one would log focus all night.
+   A phase found long after it ended (computer asleep, browser closed) counts on the day it ended, and the
+   timer goes back to idle without a chime. */
+const T_LATE = 10 * 60e3;
 async function tDue() {
   const apply = () => {
     const t = tGet(), c = fcfg();
     if (t.kind !== 'pomo' || !t.run || t.end > Date.now()) return null;
-    if (t.phase === 'work') logFocus(phaseLen(t, c));
-    const n = { ...t, ...nextPhase(t, c), left: null };
-    n.run = c.auto; n.end = c.auto ? Date.now() + phaseLen(n, c) : 0;
+    if (t.phase === 'work') logFocus(tLen(t, c), new Date(t.end));
+    const late = Date.now() - t.end > T_LATE;
+    const n = late ? { ...T_IDLE } : { ...t, ...nextPhase(t, c), run: false, left: null, end: 0, len: 0 };
+    if (!late && c.auto && t.phase !== 'long') { n.run = true; n.len = phaseLen(n, c); n.end = Date.now() + n.len; }
     tPut(n);
-    return { ended: t.phase, next: n };
+    return { ended: t.phase, next: n, late };
   };
   const r = navigator.locks ? await navigator.locks.request('lumen-timer', apply) : apply();
-  if (r && fcfg().chime) focusHooks.chime();
+  if (r && !r.late && fcfg().chime) focusHooks.chime();
+  if (r && !tActive(r.next) && fcfg().withTimer) focusHooks.stop();
   return r;
 }
 function tStart(kind) {
   const t = tGet(), c = fcfg();
-  if (kind && kind !== t.kind) return tPut({ ...T_IDLE, kind, run: true, end: Date.now() + phaseLen(T_IDLE, c), start: Date.now() });
+  if (kind && kind !== t.kind) return tPut({ ...T_IDLE, kind, run: true, len: phaseLen(T_IDLE, c), end: Date.now() + phaseLen(T_IDLE, c), start: Date.now() });
   if (t.kind === 'up') return tPut({ ...t, run: true, start: Date.now() });
-  return tPut({ ...t, run: true, end: Date.now() + tLeft(t, c), left: null });
+  return tPut({ ...t, run: true, len: tLen(t, c), end: Date.now() + tLeft(t, c), left: null });
 }
 function tPause() {
   const t = tGet(); if (!t.run) return t;
@@ -81,76 +91,82 @@ function tReset(kind) { const t = tGet(); logFocus(tWorked(t)); return tPut({ ..
 function tSkip() {
   const t = tGet(), c = fcfg(); if (t.kind !== 'pomo') return t;
   logFocus(tWorked(t, c));
-  const n = { ...t, ...nextPhase(t, c), left: null, run: false, end: 0 };
+  const n = { ...t, ...nextPhase(t, c), left: null, run: false, end: 0, len: 0 };
   return tPut(n);
 }
 
 /* ---------- Sounds ----------
-   Generated in the browser (Web Audio), so there are no files to download or license.
-   Each sound is a few seconds of shaped noise, looped. */
-const SOUNDS = [['off', 'Off'], ['rain', 'Rain'], ['ocean', 'Ocean waves'], ['brown', 'Brown noise'], ['pink', 'Pink noise'], ['white', 'White noise']];
-let ac = null, voice = null;
+   Rain, ocean and stream are real recordings (CC0, see licenses/sounds.txt), cut to seamless loops and
+   shipped with Lumen. The noises are generated here. Nothing is downloaded. */
+const SOUNDS = [['off', 'Off'], ['rain', 'Rain'], ['ocean', 'Ocean waves'], ['stream', 'Stream'], ['brown', 'Brown noise'], ['pink', 'Pink noise'], ['white', 'White noise']];
+const RECORDED = ['rain', 'ocean', 'stream'], LOOP_PAD = 0.5; // each file repeats a little of the loop at both ends, so codec padding never lands on the seam
+let ac = null, voice = null, kept = null;
 const actx = () => (ac ||= new (window.AudioContext || window.webkitAudioContext)());
-function noise(kind, secs = 8) {
-  const ctx = actx(), n = ctx.sampleRate * secs, buf = ctx.createBuffer(2, n, ctx.sampleRate);
+// Softened noise: the hiss above a few kHz is what tires the ear, so each kind rolls it off (Hz below).
+const SOFTEN = { brown: 500, pink: 2200, white: 5000 };
+function noise(kind, secs = 20) {
+  const ctx = actx(), rate = ctx.sampleRate, n = rate * secs, f = rate, buf = ctx.createBuffer(2, n, rate);
+  const k = 1 - Math.exp((-2 * Math.PI * SOFTEN[kind]) / rate);
   for (let ch = 0; ch < 2; ch++) {
-    const d = buf.getChannelData(ch); let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0, last = 0;
-    for (let i = 0; i < n; i++) {
-      const w = Math.random() * 2 - 1;
-      if (kind === 'white') d[i] = w * 0.25;
-      else if (kind === 'brown') { last = (last + 0.02 * w) / 1.02; d[i] = last * 3.2; }
-      else { // pink (Paul Kellet's filter)
+    const d = new Float32Array(n + f), out = buf.getChannelData(ch); let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0, last = 0, p = 0, q = 0, sum = 0;
+    for (let i = -rate; i < n + f; i++) { // the first second only settles the filters
+      const w = Math.random() * 2 - 1; let v = w;
+      if (kind === 'brown') v = last = last * 0.996 + w * 0.06; // no deep rumble below about 30 Hz
+      else if (kind === 'pink') { // Paul Kellet's filter
         b0 = 0.99886 * b0 + w * 0.0555179; b1 = 0.99332 * b1 + w * 0.0750759; b2 = 0.969 * b2 + w * 0.153852;
         b3 = 0.8665 * b3 + w * 0.3104856; b4 = 0.55 * b4 + w * 0.5329522; b5 = -0.7616 * b5 - w * 0.016898;
-        d[i] = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + w * 0.5362) * 0.09; b6 = w * 0.115926;
+        v = b0 + b1 + b2 + b3 + b4 + b5 + b6 + w * 0.5362; b6 = w * 0.115926;
       }
+      p += k * (v - p); q += k * (p - q);
+      if (i >= 0) d[i] = q;
     }
-    // Fade the loop's ends into each other so the seam doesn't click.
-    const f = Math.floor(ctx.sampleRate * 0.05); for (let i = 0; i < f; i++) { const g = i / f; d[i] *= g; d[n - 1 - i] *= g; }
+    // The end crossfades into the start at equal power, so the loop never dips or clicks.
+    for (let i = 0; i < n; i++) { const g = i / f; out[i] = i < f ? d[i] * Math.sqrt(g) + d[n + i] * Math.sqrt(1 - g) : d[i]; sum += out[i] * out[i]; }
+    const level = 0.063 / Math.sqrt(sum / n); for (let i = 0; i < n; i++) out[i] *= level; // as loud as the recordings
   }
   return buf;
 }
+async function soundBuffer(name) {
+  if (kept?.name !== name) kept = { name, buf: RECORDED.includes(name) ? await fetch(`sounds/${name}.ogg`).then((r) => r.arrayBuffer()).then((b) => actx().decodeAudioData(b)) : noise(name) };
+  return kept.buf;
+}
+const loud = (vol) => vol * vol * 2; // the slider follows hearing: halfway sounds half as loud
 function playSound(name, vol) {
   stopSound();
   if (!name || name === 'off') return;
   const ctx = actx(); ctx.resume();
-  const src = ctx.createBufferSource(); src.loop = true;
-  const out = ctx.createGain(); out.gain.value = 0;
-  let node = src;
-  const chain = (n) => { node.connect(n); node = n; };
-  if (name === 'rain') {
-    src.buffer = noise('pink');
-    const hp = ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 500; chain(hp);
-    const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 7000; chain(lp);
-  } else if (name === 'ocean') {
-    src.buffer = noise('brown');
-    const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 900; chain(lp);
-    // Waves: a slow swell in loudness, about one every eight seconds.
-    const swell = ctx.createGain(); swell.gain.value = 0.55; chain(swell);
-    const lfo = ctx.createOscillator(), depth = ctx.createGain(); lfo.frequency.value = 0.12; depth.gain.value = 0.45;
-    lfo.connect(depth).connect(swell.gain); lfo.start();
-    src.onended = () => lfo.stop();
-  } else src.buffer = noise(name);
-  chain(out); out.connect(ctx.destination);
-  src.start();
-  out.gain.linearRampToValueAtTime(vol, ctx.currentTime + 1.2);
-  voice = { src, out, name };
+  const out = ctx.createGain(), v = voice = { name, out, src: null, vol };
+  out.gain.value = 0; out.connect(ctx.destination);
+  soundBuffer(name).then((buf) => {
+    if (voice !== v) return; // stopped or switched while it was loading
+    const src = v.src = ctx.createBufferSource(); src.buffer = buf; src.loop = true;
+    const pad = RECORDED.includes(name) ? LOOP_PAD : 0;
+    if (pad) { src.loopStart = pad; src.loopEnd = buf.duration - pad; }
+    src.connect(out); src.start(0, pad);
+    out.gain.setTargetAtTime(loud(v.vol), ctx.currentTime, 0.5);
+  }).catch((e) => { console.warn('Sound failed', name, e); if (voice === v) stopSound(); });
 }
-function setVolume(vol) { if (voice) voice.out.gain.setTargetAtTime(vol, actx().currentTime, 0.1); }
+function setVolume(vol) {
+  if (!voice) return;
+  voice.vol = vol; if (!voice.src) return; // still loading: it starts at the new volume
+  voice.out.gain.setTargetAtTime(loud(vol), actx().currentTime, 0.1);
+}
 function stopSound() {
   if (!voice) return;
   const { src, out } = voice, ctx = actx(); voice = null;
-  out.gain.cancelScheduledValues(ctx.currentTime); out.gain.setValueAtTime(out.gain.value, ctx.currentTime);
-  out.gain.linearRampToValueAtTime(0, ctx.currentTime + 0.6); src.stop(ctx.currentTime + 0.65);
+  if (!src) return out.disconnect();
+  out.gain.cancelScheduledValues(ctx.currentTime); out.gain.setTargetAtTime(0, ctx.currentTime, 0.15);
+  src.onended = () => out.disconnect(); src.stop(ctx.currentTime + 1);
 }
 const soundOn = () => voice?.name || 'off';
-// Two soft bell partials, about two seconds.
+// Two soft bell partials, about two seconds. Follows the volume setting; g is the loudness at the default 50%.
 function chime() {
+  const v = fcfg().vol * 2; if (!v) return;
   try {
     const ctx = actx(); ctx.resume();
     [[659.25, 0.22], [987.77, 0.12], [1318.5, 0.05]].forEach(([f, g], i) => {
       const o = ctx.createOscillator(), a = ctx.createGain(), t0 = ctx.currentTime + i * 0.02;
-      o.type = 'sine'; o.frequency.value = f; a.gain.setValueAtTime(0, t0); a.gain.linearRampToValueAtTime(g, t0 + 0.02);
+      o.type = 'sine'; o.frequency.value = f; a.gain.setValueAtTime(0, t0); a.gain.linearRampToValueAtTime(g * v, t0 + 0.02);
       a.gain.exponentialRampToValueAtTime(0.0001, t0 + 2.2); o.connect(a).connect(ctx.destination); o.start(t0); o.stop(t0 + 2.3);
     });
   } catch (e) { /* audio blocked until the page is clicked: the timer still moves on */ }

@@ -9,6 +9,7 @@ import os
 import re
 import ssl
 import subprocess
+import urllib.error
 import urllib.parse
 import urllib.request
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -32,13 +33,18 @@ class Handler(SimpleHTTPRequestHandler):
             return self.collections()
         if url.path != "/api/wallhaven":
             return super().do_GET()
-        q = urllib.parse.parse_qs(url.query).get("q", [""])[0][:100]
+        asked = urllib.parse.parse_qs(url.query)
+        q, page, one = asked.get("q", [""])[0][:100], asked.get("page", ["1"])[0], asked.get("id", [""])[0]
+        if not page.isdigit() or (one and not re.fullmatch(r"[A-Za-z0-9]{6}", one)):
+            return self.send_error(400)
         # Fixed filters: general and anime categories, safe for work only, at least 1920x1080.
-        params = urllib.parse.urlencode({"q": q, "categories": "110", "purity": "100", "atleast": "1920x1080", "sorting": "relevance"})
+        params = urllib.parse.urlencode({"q": q, "categories": "110", "purity": "100", "atleast": "1920x1080", "sorting": "relevance", "page": page})
         try:
-            req = urllib.request.Request(f"{API}?{params}", headers={"User-Agent": "Lumen-prototype"})
+            req = urllib.request.Request(f"https://wallhaven.cc/api/v1/w/{one}" if one else f"{API}?{params}", headers={"User-Agent": "Lumen-prototype"})
             with urllib.request.urlopen(req, timeout=10, context=CTX) as r:
                 body, code = r.read(), 200
+        except urllib.error.HTTPError as e:  # no such wallpaper, not safe for work, or too many searches
+            body, code = b"{}", e.code
         except Exception as e:  # network down or Wallhaven error: say so, the page shows its error state
             body, code = json.dumps({"error": str(e)}).encode(), 502
         self.send_response(code)

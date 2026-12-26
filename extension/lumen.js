@@ -20,8 +20,9 @@ const DEF = {
   favSize: 'm', // s / m / l: favorite icon size in every layout
   search: { show: true, online: null, remember: true, newTab: false, focus: false }, // online: null until asked
   weather: { show: false, place: null, unit: 'c', pos: 'date' },
-  // v0.10: things for the day under the clock and in the top bar. Custom lines are one per line.
-  today: { focus: true, mantra: true, quote: false, mine: false, myMantras: '', myQuotes: '', count: false, countName: '', countDate: '' },
+  // v0.10: things for the day under the clock and in the top bar. All off until asked for: the page is a
+  // one-second glance. Custom lines are one per line.
+  today: { focus: false, mantra: false, quote: false, mine: false, myMantras: '', myQuotes: '', count: false, countName: '', countDate: '' },
   focus: { show: true, ...FOCUS_DEF },
   lite: false, // reduce visual effects // place: { name, lat, lon } from Open-Meteo geocoding
   notes: { show: true, open: false, done: 'bottom', items: [
@@ -70,12 +71,36 @@ function toneOf(hex) {
   return (L + 0.05) / 0.0603 > 0.896 / (L + 0.05) ? 'light' : 'dark';
 }
 const DEMO = !!window.__lumenPreset;
-let saveTimer;
+let saveTimer = 0, unsaved = false;
+function write() {
+  saveTimer = 0;
+  const put = () => { localStorage.setItem(KEY, JSON.stringify(s)); unsaved = false; };
+  try { put(); } catch (e) {
+    // Storage is full. The painted-photo copies are only a cache (the photos are in IndexedDB), so they go first.
+    try { localStorage.removeItem('lumen.img.next'); localStorage.removeItem('lumen.img.cur'); put(); }
+    catch (e2) { unsaved = true; toast('Unable to save. Browser storage is full; remove an uploaded photo to free space.'); }
+  }
+}
 function save(now) {
   if (DEMO) return;
   clearTimeout(saveTimer);
-  const write = () => { try { localStorage.setItem(KEY, JSON.stringify(s)); } catch (e) { toast('Unable to save. Browser storage is full; remove an uploaded photo to free space.'); } };
   now === false ? (saveTimer = setTimeout(write, 300)) : write();
+}
+// Typing saves after a short pause; leaving the tab inside that pause must not lose the last words.
+function flush() { if (saveTimer) { clearTimeout(saveTimer); write(); } }
+addEventListener('pagehide', flush);
+/* Every open tab holds its own copy of the state and saves all of it, so a tab has to take in what
+   another tab saved before it saves again, or it would undo it (and wipe new notes). Which photo is up
+   and whether Notes is open belong to each tab: a difference only there repaints nothing. */
+function adopt(raw) {
+  if (DEMO || saveTimer || unsaved || !raw) return;
+  let next; try { next = JSON.parse(raw); } catch (e) { return; }
+  const sig = (o) => JSON.stringify({ ...o, bg: { ...o.bg, cur: 0, at: 0, next: 0 }, notes: { ...o.notes, open: 0 } });
+  const same = sig(next) === sig(s), open = s.notes.open;
+  for (const k of Object.keys(DEF)) if (next[k] != null) s[k] = next[k];
+  s.notes.open = open;
+  if (same) return;
+  ui.fedit = null; render(); applyBg(); if ($('.win')) renderSection();
 }
 
 /* Bangs search one site, which the Web Store allows as "vertical search". Never add a general web
@@ -177,6 +202,8 @@ function fmt([h, m]) {
 let tickTimer;
 function tick() {
   clearTimeout(tickTimer);
+  // Past midnight: the new day's mantra, quote and an empty focus, even in a tab nobody touches.
+  if (dayKey() !== dayNow) { dayNow = dayKey(); return render(); }
   const d = new Date(), [t, ap] = fmt(hm(null, d));
   document.querySelectorAll('[data-clock]').forEach((n) => (n.textContent = t));
   document.querySelectorAll('[data-ampm]').forEach((n) => (n.textContent = ap));
@@ -215,7 +242,7 @@ function icon(f) {
   const known = APP_ICONS[`${dom}/${path}`] || APP_ICONS[dom];
   const src = f.icon || known || (privateHost(dom) ? '' : window.LUMEN_FAVICON ? window.LUMEN_FAVICON(dom) : `https://www.google.com/s2/favicons?domain=${encodeURIComponent(dom)}&sz=64`);
   const round = !f.icon && dom === 'github.com';
-  return `<span class="ico${round ? ' round' : ''}" style="background:hsl(${hue(dom)} 42% 42%)"><b>${esc((f.name || dom)[0].toUpperCase())}</b>${src ? `<img data-fav alt="" referrerpolicy="no-referrer" src="${esc(src)}">` : ''}</span>`;
+  return `<span class="ico${round ? ' round' : ''}" style="background:hsl(${hue(dom)} 42% 42%)"><b>${esc(([...(f.name || dom)][0] || '?').toUpperCase())}</b>${src ? `<img data-fav alt="" referrerpolicy="no-referrer" src="${esc(src)}">` : ''}</span>`;
 }
 const target = () => (s.search.newTab ? ' target="_blank" rel="noopener"' : '');
 const tile = (f, i) => `<a class="tile" href="${esc(f.url)}"${target()} data-i="${i}" aria-label="${esc(f.name)}">${icon(f)}<span class="tip">${esc(f.name)}</span></a>`;
@@ -268,7 +295,7 @@ function mast() {
   return `<header class="mast"><div class="date">${small ? '<span class="mtime"><span data-clock></span> <span data-ampm></span></span>' : ''}<span data-date></span>${wxSlot() === 'date' ? '<span class="wx" data-wx></span>' : ''}</div><div class="mast-r">
     ${countView()}${wxSlot() === 'right' ? '<span class="pill wx-pill" data-wx></span>' : ''}
     ${s.clock.zone2 ? `<div class="pill"><i class="dot" data-dot aria-hidden="true"></i><span>${esc(CITIES.find((c) => c[1] === s.clock.tz)?.[0] || s.clock.tz)}</span><span data-z2></span><span class="mute" data-diff></span></div>` : ''}
-    ${focusBtn()}${s.notes.show ? `<button class="ibtn${s.notes.open ? ' on' : ''}" data-act="notes" aria-expanded="${s.notes.open}" aria-label="Notes">${ICON.notes}</button>` : ''}
+    ${focusBtn()}${s.notes.show ? `<button class="ibtn${s.notes.open ? ' on' : ''}" data-act="notes" aria-expanded="${s.notes.open}" aria-label="Notes" aria-keyshortcuts="n">${ICON.notes}</button>` : ''}
     <button class="ibtn" data-act="settings" aria-label="Settings" aria-keyshortcuts=",">${ICON.sliders}</button></div>${quoteView()}</header>`;
 }
 const wxUnder = () => (wxSlot() === 'clock' ? '<div class="wx-clock" data-wx></div>' : '');
@@ -296,7 +323,7 @@ function mainView() {
 function creditView() {
   const b = s.bg;
   if (html.dataset.mode !== 'photo') return '';
-  const p = b.photos[b.cur];
+  const p = ui.shown || b.photos[b.cur]; // the photo on this page; another tab may have moved cur on
   if (!p) return '';
   if (p.source === 'unsplash') return `<div class="credit">Photo by <a href="${esc(utm(p.credit.link))}" target="_blank" rel="noopener">${esc(p.credit.name)}</a> on <a href="https://unsplash.com/?utm_source=lumen&utm_medium=referral" target="_blank" rel="noopener">Unsplash</a></div>`;
   if (p.source === 'wallhaven') return `<div class="credit">Wallpaper from <a href="${esc(p.page)}" target="_blank" rel="noopener">Wallhaven</a></div>`;
@@ -392,15 +419,43 @@ function notesView() {
   const links = allLinks(), onLinks = ui.notesTab === 'links';
   const linkList = links.length ? links.map((l) => `<a class="nlink" href="${esc(l.url)}" target="_blank" rel="noopener noreferrer">${icon(l)}<span class="chip-t">${esc(l.name)}</span></a>`).join('')
     : '<p class="nempty">Paste a link into a note and it’s saved here too.</p>';
-  return `<aside class="notes${ui.notesEnter ? ' pop-in' : ''}" aria-label="Notes"><div class="notes-h"><div class="ntabs">
+  return `<aside class="notes${ui.notesEnter ? ' slide-in' : ''}" aria-label="Notes"><div class="notes-h"><div class="ntabs">
       <button class="ntab" data-act="ntab" data-val="notes" aria-pressed="${!onLinks}">Notes</button>
       <button class="ntab" data-act="ntab" data-val="links" aria-pressed="${onLinks}">Links${links.length ? ` ${links.length}` : ''}</button></div>
-    <button class="link mute" data-act="notes">Close</button></div>
+    <button class="ibtn" data-act="notes" aria-label="Close notes">${MARK.x}</button></div><div class="notes-b">
     ${onLinks ? linkList : body}
-    ${!onLinks && doneCount ? `<div class="notes-f"><span>${doneCount} done${n.done === 'hide' ? ' (hidden)' : ''}</span><button class="link" data-act="clear-done">Clear completed</button></div>` : ''}</aside>`;
+    ${!onLinks && doneCount ? `<div class="notes-f"><span>${doneCount} done${n.done === 'hide' ? ' (hidden)' : ''}</span><button class="link" data-act="clear-done">Clear completed</button></div>` : ''}</div></aside>`;
+}
+/* Notes slides in from the right, over the page. It shares that side with the timer, so one closes the other. */
+function toggleNotes(open = !s.notes.open) {
+  if (open === s.notes.open) return;
+  s.notes.open = open; if (open) ui.focusOpen = false;
+  save();
+  const old = $('.notes'), a = document.activeElement;
+  ui.notesEnter = open; render(); ui.notesEnter = false;
+  if (open) { const all = $$('.notes textarea'); if (all.length) focusNote(+all.at(-1).dataset.note, true); return; }
+  if (old && !s.lite) { old.inert = true; old.classList.remove('slide-in'); old.classList.add('slide-out'); document.body.append(old); setTimeout(() => old.remove(), 220); }
+  if (!a || old?.contains(a)) $('[data-act=notes]')?.focus();
 }
 function focusNote(i, at) { const el = $(`[data-note="${i}"]`); if (el) { el.focus(); const p = at === true ? el.value.length : at || 0; el.setSelectionRange(p, p); } }
+// Redraws can come from outside (a timer, midnight, another tab), so they keep what is half-typed, the
+// caret and the scroll position.
+const KEEP = { note: 'data-note', noteChk: 'data-note-chk', mf: 'data-mf', tgo: 'data-tgo', fsound: 'data-fsound', range: 'data-range' };
+const DRAFTS = ['[data-search] input', '[data-mfform] input'];
+function holdPage() {
+  const a = document.activeElement, k = Object.keys(KEEP).find((x) => a?.dataset?.[x] != null), bang = sg.bang;
+  const drafts = DRAFTS.map((q) => $(q)?.value), tops = ['.notes-b', '.fpanel'].map((q) => [q, $(q)?.scrollTop]);
+  const at = k ? `[${KEEP[k]}="${a.dataset[k]}"]` : DRAFTS.find((q) => a?.matches?.(q));
+  const text = at && a.matches('textarea, input[name]'), from = text && a.selectionStart, to = text && a.selectionEnd;
+  return () => {
+    if (bang) setBang(bang);
+    DRAFTS.forEach((q, i) => { const el = $(q); if (el && drafts[i]) el.value = drafts[i]; });
+    const el = at && $(at); if (el) { el.focus({ preventScroll: true }); if (text) el.setSelectionRange(from, to); }
+    for (const [q, top] of tops) if (top && $(q)) $(q).scrollTop = top;
+  };
+}
 function render() {
+  const putBack = holdPage();
   html.dataset.layout = s.layout;
   html.dataset.dock = s.dock.pos;
   html.dataset.fsize = s.favSize;
@@ -415,6 +470,7 @@ function render() {
   paintWeather();
   liquify();
   if (ui.focusOpen) placeSegs();
+  putBack();
   focusTick();
 }
 
@@ -486,6 +542,7 @@ function liquify() {
 }
 async function applyBg() {
   const b = s.bg, has = b.mode === 'photo' && b.photos.length > 0;
+  ui.shown = null;
   html.dataset.mode = has ? 'photo' : 'color';
   html.dataset.tone = has ? 'dark' : toneOf(b.color);
   html.style.setProperty('--solid', b.color);
@@ -495,14 +552,19 @@ async function applyBg() {
   html.style.setProperty('--frost', b.frost);
   if (has) {
     if (!(b.cur < b.photos.length)) b.cur = 0;
-    const p = b.photos[b.cur];
+    const p = ui.shown = b.photos[b.cur];
     html.style.setProperty('--pc', p.color || '#111113');
     html.style.setProperty('--dim', b.dim);
     if (p.source === 'upload') {
       const c = readCache('cur');
       if (c && c.id === p.id) setPhoto(c.data);
       else { const blob = await idb('get', p.id); if (blob) { setPhoto(URL.createObjectURL(blob)); writeCache('cur', p.id, blob); } }
-    } else setPhoto(p.src);
+    } else {
+      setPhoto(p.src);
+      const probe = new Image(); // removed from its site since: move on (once per tab) instead of showing a blank page
+      probe.onerror = () => { if (navigator.onLine && ui.shown === p && b.photos.length > 1 && !ui.skipped) { ui.skipped = true; showNext(); } };
+      probe.src = p.src;
+    }
   }
   const old = $('.credit'); if (old) old.remove();
   $('#app').insertAdjacentHTML('beforeend', creditView());
@@ -573,28 +635,101 @@ function loadLazyScripts() {
 }
 // The Unsplash key lives in the Vercel proxy (proxy/api/unsplash.js), never in the extension.
 const LUMEN_API = 'https://lumen-api-delta.vercel.app';
-async function searchUnsplash(q) {
-  const r = await fetch(`${LUMEN_API}/api/unsplash?q=${encodeURIComponent(q || 'wallpaper')}`);
+// One shape for every photo, whether it came from a search or a pasted link.
+const usPhoto = (p) => ({ id: 'us_' + p.id, source: 'unsplash', thumb: p.urls.small, src: p.urls.raw + '&w=2560&q=80&fm=jpg&fit=max', color: p.color, credit: { name: p.user.name, link: p.user.links.html }, dl: p.links.download_location });
+const whPhoto = (w) => ({ id: 'wh_' + w.id, source: 'wallhaven', thumb: w.thumbs.large, src: w.path, color: w.colors[0] || '#222', page: w.url });
+async function searchUnsplash(q, page = 1) {
+  const r = await fetch(`${LUMEN_API}/api/unsplash?q=${encodeURIComponent(q || 'wallpaper')}&page=${page}`);
   // Only a 429 means "paused": a response that used the last request still carries real results.
   if (r.status === 429) throw Object.assign(new Error('Unsplash limit'), { limited: true });
   if (!r.ok) throw new Error('Unsplash ' + r.status);
-  return (await r.json()).results.map((p) => ({ id: 'us_' + p.id, source: 'unsplash', thumb: p.urls.small, src: p.urls.raw + '&w=2560&q=80&fm=jpg&fit=max', color: p.color, credit: { name: p.user.name, link: p.user.links.html }, dl: p.links.download_location }));
+  const d = await r.json(); return { list: d.results.map(usPhoto), end: page >= d.total_pages };
 }
 // Wallhaven sends no CORS headers, so it goes through the same proxy as Unsplash. That needs no
 // extension permission; the cost is one shared 45-a-minute Wallhaven limit for every Lumen user.
-async function searchWallhaven(q) {
-  const r = await fetch(`${LUMEN_API}/api/wallhaven?q=${encodeURIComponent((q || 'landscape').toLowerCase())}`);
+async function searchWallhaven(q, page = 1) {
+  const r = await fetch(`${LUMEN_API}/api/wallhaven?q=${encodeURIComponent((q || 'landscape').toLowerCase())}&page=${page}`);
   if (r.status === 429) throw Object.assign(new Error('Wallhaven limit'), { limited: true });
   if (!r.ok) throw new Error('Wallhaven ' + r.status);
-  return (await r.json()).data.map((w) => ({ id: 'wh_' + w.id, source: 'wallhaven', thumb: w.thumbs.large, src: w.path, color: w.colors[0] || '#222', page: w.url }));
+  const d = await r.json(); return { list: d.data.map(whPhoto), end: page >= d.meta.last_page };
 }
-// Searches made this session, by source and query: typing back to an earlier word costs nothing, and a
+async function onePhoto({ src, id }) {
+  const r = await fetch(`${LUMEN_API}/api/${src}?id=${id}`);
+  if (!r.ok) throw Object.assign(new Error(src + ' ' + r.status), { status: r.status });
+  const d = await r.json(); if (src === 'unsplash') return usPhoto(d);
+  if (d.data.purity !== 'sfw') throw Object.assign(new Error('not sfw'), { status: 401 });
+  return whPhoto(d.data);
+}
+// Searches made this session, by source, query and page: typing back to an earlier word costs nothing, and a
 // search still in flight is shared instead of sent twice. Failures are forgotten so Try again really retries.
 const searched = new Map();
-function cachedSearch(fn, src, q) {
-  const k = src + q;
-  if (!searched.has(k)) searched.set(k, fn(q).catch((e) => { searched.delete(k); throw e; }));
+function cachedSearch(fn, src, q, page = 1) {
+  const k = `${src}${page} ${q}`;
+  if (!searched.has(k)) searched.set(k, fn(q, page).catch((e) => { searched.delete(k); throw e; }));
   return searched.get(k);
+}
+/* Adding a wallpaper by its link: found on unsplash.com or wallhaven.cc, pasted or dragged in here. */
+function photoLink(text) {
+  let u; try { u = new URL(/^[\w.-]+\.(com|cc)\//i.test(text.trim()) ? 'https://' + text.trim() : text.trim()); } catch (e) { return null; }
+  if (!/^https?:$/.test(u.protocol)) return null;
+  const host = u.hostname.replace(/^www\./, ''), path = u.pathname;
+  let m;
+  if (/(^|\.)wallhaven\.cc$/.test(host) && (m = path.match(/^\/w\/(\w{6})\b/) || path.match(/(?:^|[/-])(\w{6})\.(?:jpe?g|png)$/i))) return { src: 'wallhaven', id: m[1] };
+  if (host === 'whvn.cc' && (m = path.match(/^\/(\w{6})\b/))) return { src: 'wallhaven', id: m[1] };
+  // unsplash.com/photos/a-forest-<11 characters>, also with a language in front (/de/fotos/...).
+  if (host === 'unsplash.com') {
+    const [kind, name] = path.replace(/^\/[a-z]{2}(-[a-z]{2})?(?=\/)/i, '').split('/').filter(Boolean);
+    if (name && !/^(@.*|s|t|collections)$/.test(kind) && (m = name.match(/(?:^|-)([\w-]{11})$/))) return { src: 'unsplash', id: m[1] };
+  }
+  return { src: null };
+}
+async function addLink(link) {
+  if (!link.src) return toast('Lumen can add links to a single photo on Unsplash or Wallhaven. For other images, save the file and upload it.');
+  const b = s.bg, id = (link.src === 'unsplash' ? 'us_' : 'wh_') + link.id;
+  const show = (i) => { b.cur = i; b.at = Date.now(); photoSetChanged(); ui.bgTab = 'mine'; if ($('.win')) renderSection(); };
+  const have = b.photos.findIndex((x) => x.id === id);
+  if (have >= 0) { show(have); return toast('That one is already in your set. Showing it now.'); }
+  if (b.photos.length >= MAX_PHOTOS) return toast(`Your set has ${MAX_PHOTOS} photos. Remove one to add another.`);
+  toast('Adding the wallpaper…');
+  try {
+    const p = await onePhoto(link);
+    if (b !== s.bg) return addLink(link); // another tab saved meanwhile
+    if (!b.photos.some((x) => x.id === p.id)) togglePhoto(p);
+    const at = b.photos.findIndex((x) => x.id === p.id); if (at < 0) return;
+    show(at); toast('Wallpaper added. Showing it now.');
+  } catch (e) {
+    toast(e.status === 404 ? 'That wallpaper wasn’t found. It may have been removed.'
+      : e.status === 401 ? 'That wallpaper isn’t marked safe for work, so Lumen can’t add it.'
+      : e.status === 429 ? 'Too many requests right now. Try again in a moment.'
+      : 'Unable to get that wallpaper. Check your connection and try again.');
+  }
+}
+/* Search results keep coming as you scroll. ui.pg holds how far each source has got. */
+const SEARCH = { u: { fn: (q, n) => searchUnsplash(q, n), list: 'results', box: '#results', q: 'uq' }, w: { fn: (q, n) => searchWallhaven(q, n), list: 'wres', box: '#wresults', q: 'wq' } };
+let moreIO = null;
+function watchMore(k) {
+  moreIO?.disconnect();
+  const el = $(`[data-more=${k}]`), pg = ui.pg[k], n = ui[SEARCH[k].list]?.length; if (!el) return;
+  el.textContent = n && pg.end && pg.page > 1 ? 'That’s all of them.' : '';
+  if (!n || pg.end) return;
+  moreIO = new IntersectionObserver((es) => { if (es.some((x) => x.isIntersecting)) loadMore(k); }, { root: $('.content'), rootMargin: '300px' });
+  moreIO.observe(el);
+}
+async function loadMore(k) {
+  const S = SEARCH[k], pg = ui.pg[k], q = ui[S.q]; if (pg.busy) return;
+  moreIO?.disconnect(); pg.busy = true;
+  { const el = $(`[data-more=${k}]`); if (el) el.textContent = 'Loading more…'; }
+  let bad = null;
+  try {
+    const r = await cachedSearch(S.fn, k, q, pg.page + 1); if (pg !== ui.pg[k]) return; // a newer search took over
+    const have = new Set(ui[S.list].map((p) => p.id)), fresh = r.list.filter((p) => !have.has(p.id));
+    pg.page++; pg.end = r.end || !fresh.length; ui[S.list] = ui[S.list].concat(fresh);
+    $(S.box)?.insertAdjacentHTML('beforeend', grid(fresh));
+  } catch (e) { bad = e; }
+  pg.busy = false; if (pg !== ui.pg[k]) return;
+  if (!bad) return watchMore(k);
+  const el = $(`[data-more=${k}]`); // wait for a click: retrying by itself would use up the shared allowance
+  if (el) el.innerHTML = `${bad.limited ? 'Too many searches right now.' : 'Unable to load more.'} <button class="link" data-act="more-photos" data-val="${k}">Try again</button>`;
 }
 
 /* ---------- Weather ----------
@@ -606,7 +741,7 @@ const wxWord = (c) => (WX_WORDS.find(([max]) => c <= max) || [0, ''])[1];
 const wxCache = () => { try { return JSON.parse(localStorage.getItem(WX_KEY) || 'null'); } catch (e) { return null; } };
 function paintWeather() {
   const el = $('[data-wx]'), w = wxCache(), pl = s.weather.place; if (!el) return;
-  if (!w || !pl || w.lat !== pl.lat || w.lon !== pl.lon) { el.textContent = ''; return; }
+  if (!w || !pl || w.lat !== pl.lat || w.lon !== pl.lon || Date.now() - w.at > 3 * 36e5) { el.textContent = ''; return; }
   const t = s.weather.unit === 'f' ? w.temp * 9 / 5 + 32 : w.temp;
   el.textContent = `${Math.round(t)}° ${wxWord(w.code)}`;
   el.dataset.tip = `${pl.name}, updated ${new Date(w.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`;
@@ -672,8 +807,8 @@ function countView() {
 const timerInClock = () => s.focus.show && s.focus.big && tActive(tGet());
 function phaseLabel(t) {
   if (t.kind === 'up') return t.run ? 'Counting up' : 'Paused';
-  if (!t.run && tActive(t)) return 'Paused';
-  return t.phase === 'work' ? `Focus ${t.round} of ${s.focus.rounds}` : t.phase === 'short' ? 'Short break' : 'Long break';
+  if (tHeld(t)) return 'Paused';
+  return t.phase === 'work' ? `Focus ${t.round} of ${Math.max(t.round, s.focus.rounds)}` : t.phase === 'short' ? 'Short break' : 'Long break';
 }
 const timerText = (t) => fmtTimer(t.kind === 'up' ? tUp(t) : tLeft(t, s.focus));
 function focusBtn() {
@@ -690,8 +825,8 @@ function focusPanel() {
   return `<section class="fpanel" role="dialog" aria-label="Focus timer">
     <div class="seg full fkind" role="radiogroup" aria-label="Timer type"><i class="seg-ind" aria-hidden="true"></i>${kinds}</div>
     <div class="fread"><span class="ftime" data-ft>${timerText(t)}</span><span class="mute" data-fphase>${phaseLabel(t)}</span></div>
-    <div class="fctl"><button class="btn primary" data-act="t-go" data-tgo>${t.run ? 'Pause' : act ? 'Resume' : 'Start'}</button><button class="btn" data-act="t-reset"${act ? '' : ' disabled'}>${up ? 'Finish' : 'Reset'}</button>${up ? '' : '<button class="btn quiet" data-act="t-skip">Skip</button>'}</div>
-    <div class="fsnd"><select class="sel" data-fsound aria-label="Sound">${SOUNDS.map(([v, l]) => `<option value="${v}"${audio.on() === v ? ' selected' : ''}>${v === 'off' ? 'No sound' : l}</option>`).join('')}</select><input class="vol" type="range" min="0" max="1" step="0.05" value="${s.focus.vol}" data-fvol aria-label="Volume"${audio.on() === 'off' ? ' disabled' : ''}></div>
+    <div class="fctl"><button class="btn primary" data-act="t-go" data-tgo>${t.run ? 'Pause' : tHeld(t) ? 'Resume' : 'Start'}</button><button class="btn" data-act="t-reset"${act ? '' : ' disabled'}>${up ? 'Finish' : 'Reset'}</button>${up ? '' : '<button class="btn quiet" data-act="t-skip">Skip</button>'}</div>
+    <div class="fsnd${audio.on() === 'off' && !s.focus.chime ? ' off' : ''}"><select class="sel" data-fsound aria-label="Sound">${SOUNDS.map(([v, l]) => `<option value="${v}"${audio.on() === v ? ' selected' : ''}>${v === 'off' ? 'No sound' : l}</option>`).join('')}</select>${slider('Volume', 'focus.vol', 0, 1, 0.05)}</div>
     <div class="fstats"><div class="fbars" role="img" aria-label="Focus minutes, last 7 days">${bars}</div>
       <div class="fnums"><span><b>${fmtMin(st.today)}</b> today</span><span>${fmtMin(st.week)} this week</span>${st.streak > 1 ? `<span>${st.streak}-day streak</span>` : ''}</div></div>
     <button class="link mute fset" data-act="focus-settings">Focus settings</button></section>`;
@@ -700,7 +835,14 @@ let ftick;
 function focusTick() {
   clearTimeout(ftick);
   const t = tGet();
-  if (t.kind === 'pomo' && t.run && t.end <= Date.now()) { tDue().then(() => { platform.timerAlarm(tGet()); focusPaint(); }); return; }
+  if (t.kind === 'pomo' && t.run && t.end <= Date.now()) {
+    tDue().then((r) => {
+      const n = tGet(); platform.timerAlarm(n);
+      if (n.kind === 'pomo' && n.run && n.end <= Date.now()) return focusPaint(); // couldn't save: don't spin
+      r && ui.focusOpen ? render() : focusTick(); // both keep ticking; the open panel also has new minutes to show
+    });
+    return;
+  }
   focusPaint();
   // Wake just after the display changes: the next whole second of the timer, not of the wall clock.
   if (t.run) ftick = setTimeout(focusTick, (t.kind === 'up' ? 1000 - (tUp(t) % 1000) : tLeft(t, s.focus) % 1000 || 1000) + 10);
@@ -710,9 +852,9 @@ function focusPaint() {
   // Starting or ending a timer swaps the big clock and the top-bar button, so redraw the page.
   if (tActive(t) !== ui.fActive) return render();
   const txt = timerText(t);
-  $$('[data-ft]').forEach((n) => (n.textContent = txt));
+  $$('[data-ft]').forEach((n) => { n.textContent = txt; n.classList.toggle('hours', txt.length > 6); });
   $$('[data-fphase]').forEach((n) => (n.textContent = phaseLabel(t)));
-  const go = $('[data-tgo]'); if (go) go.textContent = t.run ? 'Pause' : tActive(t) ? 'Resume' : 'Start';
+  const go = $('[data-tgo]'); if (go) go.textContent = t.run ? 'Pause' : tHeld(t) ? 'Resume' : 'Start';
   $('.fpill')?.classList.toggle('paused', !t.run);
   const dot = $('.fpill .fdot'); if (dot) dot.className = `fdot ${t.kind === 'up' ? 'work' : t.phase}`;
   document.title = t.run ? `${txt} · ${t.kind === 'pomo' && t.phase !== 'work' ? 'Break' : 'Focus'}` : 'New Tab';
@@ -731,15 +873,20 @@ function toggleFocus(open = !ui.focusOpen) {
 }
 addEventListener('storage', (e) => {
   if (e.key === T_KEY) focusTick();
-  if (e.key === LOG_KEY && ui.focusOpen) render();
+  if ((e.key === LOG_KEY || e.key === 'lumen.playing') && ui.focusOpen) render();
   if (e.key === TODAY_KEY || e.key === SKIP_KEY) render();
+  if (e.key === KEY && !document.hidden) adopt(e.newValue); // hidden tabs catch up when you come back to them
 });
-// A tab left open past midnight shows the new day's mantra, quote and an empty focus.
+// Coming back to a tab (or waking the computer): catch up on other tabs, the time, the timer and the weather.
 let dayNow = dayKey();
-document.addEventListener('visibilitychange', () => { if (!document.hidden) { if (dayKey() !== dayNow) { dayNow = dayKey(); render(); } else focusTick(); } });
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) return flush();
+  try { adopt(localStorage.getItem(KEY)); } catch (e) { /* storage blocked */ }
+  tick(); focusTick(); refreshWeather();
+});
 
 /* ---------- Settings window ---------- */
-const ui = { sec: 'Layout', bgTab: 'mine', uq: '', wq: 'landscape', results: null, drag: null };
+const ui = { sec: 'Layout', bgTab: 'mine', uq: '', wq: 'landscape', results: null, drag: null, pg: { u: {}, w: {} } };
 // Wallhaven was off until Unsplash approved the production key (2026-11-14). Flip to hide the tab again.
 const WALLHAVEN = true;
 const CLOCK_FONTS = [['serif', 'Serif'], ['sans', 'Sans'], ['pixel', 'Pixel'], ['dot', 'Dot']];
@@ -755,9 +902,10 @@ const pick = (path, opts) => `<select class="sel fit" data-sel="${path}" data-lb
 const tog = (path) => `<button class="tog${get(path) ? ' on' : ''}" role="switch" aria-checked="${!!get(path)}" data-tog="${path}" data-lbl></button>`;
 const pct = (v) => Math.round(v * 100) + '%';
 // Slider: the native range input stays (keyboard, screen readers) but is invisible; pointer drag is ours (see slideTo).
+const slider = (label, path, min, max, step, id, v = get(path)) => `<div class="sld" style="--v:${(v - min) / (max - min)}"><div class="sld-fill"></div><span class="sld-lbl" aria-hidden="true">${label}</span><span class="sld-val" aria-hidden="true" data-tip="Click to type a value">${pct(v)}</span><input class="sld-in" type="range" min="${min}" max="${max}" step="${step}" value="${v}" data-range="${path}" aria-label="${label}" aria-valuetext="${pct(v)}"${id ? ` aria-describedby="${id}d"` : ''}></div>`;
 function sliderRow(label, desc, path, min, max, step, off, extra = '') {
-  const v = get(path), id = 'r' + (++rid);
-  return `<div class="row stack${off ? ' off' : ''}"${off ? ' inert' : ''}><div class="sld" style="--v:${(v - min) / (max - min)}"><div class="sld-fill"></div><span class="sld-lbl" aria-hidden="true">${label}</span><span class="sld-val" aria-hidden="true" data-tip="Click to type a value">${pct(v)}</span><input class="sld-in" type="range" min="${min}" max="${max}" step="${step}" value="${v}" data-range="${path}" aria-label="${label}" aria-valuetext="${pct(v)}" aria-describedby="${id}d"></div><div class="desc" id="${id}d">${desc}</div>${extra}</div>`;
+  const id = 'r' + (++rid);
+  return `<div class="row stack${off ? ' off' : ''}"${off ? ' inert' : ''}>${slider(label, path, min, max, step, id)}<div class="desc" id="${id}d">${desc}</div>${extra}</div>`;
 }
 /* Frost preview: a small dock made of real glass over two of the user's wallpapers. It reads the
    same --frost variable as the real surfaces, so it updates live while the slider moves. */
@@ -861,21 +1009,21 @@ const SECTION = {
     + row('Short break', null, pick('focus.short', mins([3, 5, 10, 15])), !f.show)
     + row('Long break', null, pick('focus.long', mins([10, 15, 20, 30])), !f.show)
     + row('Rounds before a long break', null, pick('focus.rounds', [[2, '2'], [3, '3'], [4, '4'], [5, '5'], [6, '6']]), !f.show)
-    + row('Start the next round by itself', 'Off waits for you to press Start after each focus round and break.', tog('focus.auto'), !f.show)
+    + row('Start the next round by itself', 'Runs until the long break ends, then waits for you. Off waits after every round and break.', tog('focus.auto'), !f.show)
     + row('Chime when time is up', 'A short, soft bell.', tog('focus.chime'), !f.show)
     + row('Show the timer in the large clock', 'While a timer runs, the large clock counts it down.', tog('focus.big'), !f.show || s.clock.show !== 'large' || s.layout === 'strip')
     + `<div class="sub">Sounds</div>`
-    + row('Sound', 'Made in your browser; nothing is downloaded. Keeps playing after you leave the new tab.', pick('focus.sound', SOUNDS.map(([v, l]) => [v, l])), !f.show)
-    + sliderRow('Volume', 'How loud the sound and chime are.', 'focus.vol', 0, 1, 0.05, !f.show || f.sound === 'off')
+    + row('Sound', 'Comes with Lumen; nothing is downloaded. Keeps playing after you leave the new tab.', pick('focus.sound', SOUNDS.map(([v, l]) => [v, l])), !f.show)
+    + sliderRow('Volume', 'How loud the sound and chime are.', 'focus.vol', 0, 1, 0.05, !f.show || (f.sound === 'off' && !f.chime))
     + row('Play with the timer', 'Starts the sound when a timer starts, and stops it when you reset.', tog('focus.withTimer'), !f.show || f.sound === 'off')
     + `<div class="sub">Your focus</div>`
     + `<div class="fsum"><span><b>${fmtMin(st.today)}</b><span class="desc">today</span></span><span><b>${fmtMin(st.week)}</b><span class="desc">last 7 days</span></span><span><b>${count(st.streak, 'day', 'days')}</b><span class="desc">streak</span></span></div>`
     + row('Clear focus history', 'Kept only in this browser.', '<button class="btn" data-act="clear-flog" data-lbl>Clear</button>', !st.week && !Object.keys(store.get(LOG_KEY) || {}).length);
   },
   General: () => row('Reduce visual effects', 'Turns off glass blur, liquid glass, photo fades and animations. Try it if new tabs open slowly on this computer.', tog('lite'))
-    + `<div class="sub">Keyboard</div><div class="keys"><span><kbd>/</kbd>Search</span><span><kbd>F</kbd>Focus timer</span><span><kbd>,</kbd>Settings</span><span><kbd>Esc</kbd>Close</span></div>`,
+    + `<div class="sub">Keyboard</div><div class="keys"><span><kbd>/</kbd>Search</span><span><kbd>F</kbd>Focus timer</span><span><kbd>N</kbd>Notes</span><span><kbd>,</kbd>Settings</span><span><kbd>Esc</kbd>Close</span></div>`,
 
-  Notes: () => row('Show notes', 'Adds a Notes button to the top bar.', tog('notes.show'))
+  Notes: () => row('Show notes', 'Notes slide in from the right. Open them from the top bar or press N.', tog('notes.show'))
     + row('Completed tasks', 'Start a line with [ ] for a task, > for a toggle, # for a heading.', pick('notes.done', [['keep', 'Keep in place'], ['bottom', 'Move to bottom'], ['hide', 'Hide']]), !s.notes.show)
     + row('Clear completed', 'Removes every ticked task. Notes stay.', '<button class="btn" data-act="clear-done" data-lbl>Clear</button>', !s.notes.show || !s.notes.items.some((x) => x.k && x.d)),
 };
@@ -914,7 +1062,9 @@ function setColor(hex, from) {
 }
 /* Add or edit a favorite in place: the row itself becomes the form. URL first, because the
    name fills itself in from the address (shown live as the placeholder). */
-const autoName = (url) => { const d = domain(/^[a-z]+:\/\//i.test(url) ? url : 'https://' + url).split('.'); const w = d.length > 1 ? d.at(-2) : d[0]; return w ? w[0].toUpperCase() + w.slice(1) : ''; };
+const autoName = (url) => { const h = domain(/^[a-z]+:\/\//i.test(url) ? url : 'https://' + url), d = h.split('.'); if (/^[\d.]+$/.test(h)) return h;
+  // abc.net.au and bbc.co.uk: the name sits before a two-part ending.
+  const w = d.length > 2 && d.at(-1).length === 2 && /^(com?|net|org|gov|edu|ac)$/.test(d.at(-2)) ? d.at(-3) : d.length > 1 ? d.at(-2) : d[0]; return w ? w[0].toUpperCase() + w.slice(1) : ''; };
 function favRow(i) {
   const f = s.favs[i] || { name: '', url: '' }, err = ui.ferr || '';
   return `<form class="frow editing" data-favrow="${i}" novalidate>
@@ -926,7 +1076,7 @@ function favRow(i) {
 }
 const grid = (list) => list.map((p) => {
   const inSet = s.bg.photos.some((x) => x.id === p.id);
-  const btn = `<button class="ph" style="background-image:url('${esc(p.thumb)}')" data-pick='${esc(JSON.stringify(p))}' aria-pressed="${inSet}">${inSet ? '<span class="ok">' + MARK.check + '</span>' : ''}</button>`;
+  const btn = `<button class="ph" style="background-image:url('${esc(p.thumb)}')" data-pick='${esc(JSON.stringify(p))}' aria-pressed="${inSet}" aria-label="${esc(p.credit ? 'Photo by ' + p.credit.name : 'Wallpaper')}">${inSet ? '<span class="ok">' + MARK.check + '</span>' : ''}</button>`;
   // Unsplash asks that every shown photo links to its photographer, so the name is a link beside the button, not inside it
   return p.credit ? `<div class="cell">${btn}<a class="by" href="${esc(utm(p.credit.link))}" target="_blank" rel="noopener">${esc(p.credit.name)}</a></div>` : btn;
 }).join('');
@@ -941,20 +1091,21 @@ const PANE = {
     // Unsplash and Wallhaven are one click away in the tabs.
     const full = b.photos.length >= MAX_PHOTOS;
     return `<div class="pgrid" data-drop>${cells.join('')}</div><input type="file" accept="image/*" multiple hidden data-file id="upfile">
-      <p class="gridnote">${full ? 'Your set is full. Remove a photo to add another.' : 'Press + or drop images here to upload your own. They stay on this computer. Or pick some from <button class="link" data-bgtab="unsplash">Unsplash</button>' + (WALLHAVEN ? ' or <button class="link" data-bgtab="wallhaven">Wallhaven</button>.' : '.')}</p>
+      ${full ? '' : `<form class="sbox linkbox" data-linkform><input class="field" name="q" placeholder="Paste a link from Unsplash or Wallhaven" aria-label="Link to a photo on Unsplash or Wallhaven" autocomplete="off" spellcheck="false" inputmode="url"><button class="sbox-go" aria-label="Add" data-tip="Add">${ENTER_ICON}</button></form>`}
+      <p class="gridnote">${full ? 'Your set is full. Remove a photo to add another.' : 'Press + or drop images here to upload your own. They stay on this computer. Or search <button class="link" data-bgtab="unsplash">Unsplash</button>' + (WALLHAVEN ? ' or <button class="link" data-bgtab="wallhaven">Wallhaven</button>.' : '.')}</p>
       ${row('Change photo', 'How often your photo changes.', `<div class="ctl">${seg('bg.freq', [['tab', 'Every tab'], ['hour', 'Hourly'], ['day', 'Daily']], true)}</div>`)}
       ${sliderRow('Dim', 'Keeps text readable on bright photos.', 'bg.dim', 0, 0.7, 0.05)}
       ${b.photos.length > 1 ? row('Shuffle now', 'Skips to the next photo in your set.', '<div class="ctl"><button class="btn" data-act="next-photo">Next photo</button></div>') : ''}`;
   },
   // Search runs as you type (500 ms after the last key, 3+ characters) or on Enter. All Lumen users share
   // one Unsplash allowance (1,000 an hour), so the pause and the session cache keep searches few.
-  unsplash: () => `${searchBox('data-usearch', ui.uq, 'Search Unsplash')}
+  unsplash: () => `${searchBox('data-usearch', ui.uq, 'Search Unsplash, or paste a photo’s link')}
     <div class="chips">${['Nature', 'Minimal', 'Architecture', 'Ocean', 'Mountains', 'Night'].map((c) => `<button class="chip${ui.uq === c ? ' on' : ''}" data-uchip="${c}">${c}</button>`).join('')}</div>
-    <div class="rgrid" id="results" aria-live="polite"><span class="desc">Loading…</span></div>`,
-  wallhaven: () => `${searchBox('data-wsearch', ui.wq, 'Search Wallhaven')}
+    <div class="rgrid" id="results"><span class="desc">Loading…</span></div><div class="rmore" data-more="u" aria-live="polite"></div>`,
+  wallhaven: () => `${searchBox('data-wsearch', ui.wq, 'Search Wallhaven, or paste a wallpaper’s link')}
     <div class="chips">${['landscape', 'anime scenery', 'pixel art', 'minimal', 'space', 'city'].map((c) => `<button class="chip${ui.wq === c ? ' on' : ''}" data-wchip="${c}">${c[0].toUpperCase() + c.slice(1)}</button>`).join('')}</div>
-    <div class="rgrid" id="wresults" aria-live="polite"><span class="desc">Searching…</span></div>
-    <p class="note-line" id="wnote">Safe-for-work only, 1920×1080 or larger.</p>`,
+    <p class="note-line" id="wnote">Safe-for-work only, 1920×1080 or larger.</p>
+    <div class="rgrid" id="wresults"><span class="desc">Searching…</span></div><div class="rmore" data-more="w" aria-live="polite"></div>`,
 };
 const searchBox = (attr, val, label) => `<form class="sbox" ${attr} role="search"><input class="field" name="q" value="${esc(val)}" placeholder="${label}" aria-label="${label}" enterkeyhint="search" autocomplete="off"><button class="sbox-go" aria-label="Search" data-tip="Search">${ENTER_ICON}</button></form>`;
 const results = (list, q) => list.length ? grid(list)
@@ -982,30 +1133,33 @@ function renderSection() {
   const on = $('.nav.on'), ind = $('.nav-ind');
   if (on && ind) { const first = !ind.style.height; if (first) ind.style.transition = 'none'; ind.style.height = on.offsetHeight + 'px'; ind.style.transform = `translateY(${on.offsetTop}px)`; if (first) { ind.offsetWidth; ind.style.transition = ''; } }
   const c = $('.content'); if (!c) return;
-  const top = c.scrollTop;
   if (!SECTIONS.includes(ui.sec)) ui.sec = 'Layout';
+  const here = ui.sec + (ui.sec === 'Background' ? ui.bgTab : ''), top = here === ui.here ? c.scrollTop : 0; ui.here = here;
   c.innerHTML = `<div class="h"><span>${ui.sec}</span></div>${SECTION[ui.sec]()}`;
   c.scrollTop = top;
   placeSegs();
   if (ui.sec === 'Background' && s.bg.mode === 'photo' && ui.bgTab === 'unsplash') fillUnsplash();
   if (ui.sec === 'Background' && s.bg.mode === 'photo' && ui.bgTab === 'wallhaven') fillWallhaven();
+  if (top) c.scrollTop = top;
 }
 async function fillUnsplash(fresh) {
   const box = $('#results'); if (!box) return;
-  if (ui.results && !fresh) { box.innerHTML = results(ui.results, ui.uq); return; }
+  if (ui.results && !fresh) { box.innerHTML = results(ui.results, ui.uq); return watchMore('u'); }
+  const pg = ui.pg.u = { page: 1 }; moreIO?.disconnect(); { const el = $('[data-more=u]'); if (el) el.textContent = ''; }
   box.innerHTML = '<span class="desc">Searching…</span>';
   const q = ui.uq; // while typing, a slower earlier search must not overwrite a newer one
-  try { const list = await cachedSearch(searchUnsplash, 'u', q); if (q !== ui.uq) return; ui.results = list; if ($('#results')) $('#results').innerHTML = results(list, q); }
-  catch (e) { if (q !== ui.uq) return; if ($('#results')) $('#results').innerHTML = e.limited ? '<div class="noresults"><span>Unsplash search is busy right now</span><span class="desc">Everyone using Lumen shares one hourly allowance of Unsplash searches, and it’s used up. It resets within the hour. Your photos are not affected.</span></div>' : `<div class="err"><span class="desc">Unable to load photos. Check your connection and try again.</span><button class="btn" data-act="retry-unsplash">Try again</button></div>`; }
+  try { const { list, end } = await cachedSearch(searchUnsplash, 'u', q); if (pg !== ui.pg.u) return; pg.end = end; ui.results = list; if ($('#results')) { $('#results').innerHTML = results(list, q); watchMore('u'); } }
+  catch (e) { if (pg !== ui.pg.u) return; if ($('#results')) $('#results').innerHTML = e.limited ? '<div class="noresults"><span>Unsplash search is busy right now</span><span class="desc">Everyone using Lumen shares one hourly allowance of Unsplash searches, and it’s used up. It resets within the hour. Your photos are not affected.</span></div>' : `<div class="err"><span class="desc">Unable to load photos. Check your connection and try again.</span><button class="btn" data-act="retry-unsplash">Try again</button></div>`; }
 }
 async function fillWallhaven(fresh) {
   const box = $('#wresults'); if (!box) return;
-  if (ui.wres && !fresh) { box.innerHTML = results(ui.wres, ui.wq); return; }
+  if (ui.wres && !fresh) { box.innerHTML = results(ui.wres, ui.wq); return watchMore('w'); }
+  const pg = ui.pg.w = { page: 1 }; moreIO?.disconnect(); { const el = $('[data-more=w]'); if (el) el.textContent = ''; }
   box.innerHTML = '<span class="desc">Searching…</span>';
   const q = ui.wq;
-  try { const list = await cachedSearch(searchWallhaven, 'w', q); if (q !== ui.wq) return; ui.wres = list; if ($('#wresults')) $('#wresults').innerHTML = results(list, q); }
+  try { const { list, end } = await cachedSearch(searchWallhaven, 'w', q); if (pg !== ui.pg.w) return; pg.end = end; ui.wres = list; if ($('#wresults')) { $('#wresults').innerHTML = results(list, q); watchMore('w'); } }
   catch (e) {
-    if (q !== ui.wq || !$('#wresults')) return;
+    if (pg !== ui.pg.w || !$('#wresults')) return;
     $('#wresults').innerHTML = e.limited
       ? '<div class="noresults"><span>Wallhaven is busy right now</span><span class="desc">Too many searches in the last minute. Try again in a moment.</span><button class="btn" data-act="retry-wallhaven">Try again</button></div>'
       : `<div class="err"><span class="desc">Wallhaven didn’t answer. Check your connection and try again.</span><button class="btn" data-act="retry-wallhaven">Try again</button></div>`;
@@ -1065,11 +1219,16 @@ function editFav(i) {
 }
 function saveFav(form) {
   const i = +form.dataset.favrow, raw = form.url.value.trim();
-  let url = /^[a-z]+:\/\//i.test(raw) ? raw : 'https://' + raw, host = '';
+  const web = /^https?:\/\//i.test(raw);
+  let url = web ? raw : 'https://' + raw, host = '';
   try { host = new URL(url).hostname; } catch (e) {}
+  // Typed without http(s), a local or private address almost never has a certificate.
+  if (!web && privateHost(host) && (host === 'localhost' || host.includes('.'))) url = 'http://' + raw;
   const fail = (msg) => { ui.ferr = msg; renderSection(); const u = $('[data-favrow] input[name=url]'); if (u) { u.value = raw; u.focus(); } };
-  if (!raw || !host || !host.includes('.')) return fail('Enter a web address, like youtube.com');
-  const dupe = s.favs.findIndex((f, j) => j !== i && domain(f.url) === domain(url) && new URL(f.url).pathname.replace(/\/$/, '') === new URL(url).pathname.replace(/\/$/, ''));
+  if (!raw || !host || (!web && (raw.includes('://') && !/[/?#].*:\/\//.test(raw) || !(host.includes('.') || host === 'localhost')))) return fail('Enter a web address, like youtube.com');
+  // The port, query and # part count: they are different pages (two videos, two Gmail accounts, two local servers).
+  const page = (v) => { const u = new URL(v); return u.host.replace(/^www\./, '') + u.pathname.replace(/\/$/, '') + u.search + u.hash; };
+  const dupe = s.favs.findIndex((f, j) => j !== i && page(f.url) === page(url));
   if (dupe >= 0) return fail(`That’s already in your favorites as ${s.favs[dupe].name}.`);
   const fav = { url, name: form.name.value.trim() || autoName(url) };
   const own = ui.ficon === undefined ? s.favs[i]?.icon : ui.ficon;
@@ -1084,8 +1243,11 @@ function closeDialog() {
   if (back) { const o = ui.opener; $('#layer').innerHTML = ''; openSettings(back); ui.opener = o; } else closeLayer();
 }
 function removeFav(i) {
-  const [f] = s.favs.splice(i, 1); changed();
-  toast(`${f.name} removed`, () => { s.favs.splice(i, 0, f); changed(); });
+  const [f] = s.favs.splice(i, 1); ui.fedit = null; changed();
+  toast(`${f.name} removed`, () => {
+    if (s.favs.length >= MAX_FAVS) return setTimeout(toast, 0, `Unable to bring back ${f.name}: you already have ${MAX_FAVS} favorites.`);
+    s.favs.splice(i, 0, f); changed();
+  });
 }
 
 /* ---------- Toast ---------- */
@@ -1133,6 +1295,7 @@ const audio = {
   on() { return store.get('lumen.playing') || 'off'; },
 };
 focusHooks.chime = () => toBg({ type: 'chime' });
+focusHooks.stop = () => audio.stop();
 const platform = { timerAlarm(t) { toBg({ type: 'alarm', when: t.kind === 'pomo' && t.run ? t.end : 0 }); } };
 // After a browser restart the offscreen page is gone, so nothing is playing whatever storage says.
 if (audio.on() !== 'off') chrome.runtime.getContexts?.({ contextTypes: ['OFFSCREEN_DOCUMENT'] }).then((c) => { if (!c.length) { store.set('lumen.playing', 'off'); if (ui.focusOpen) render(); } }).catch(() => {});
@@ -1319,7 +1482,12 @@ document.addEventListener('click', (e) => {
   const d = el.dataset;
   if (d.rm != null) { e.stopPropagation(); removePhoto(+d.rm); return renderSection(); }
   if (d.show != null) { s.bg.cur = +d.show; s.bg.at = Date.now(); photoSetChanged(); return renderSection(); }
-  if (d.pick) { togglePhoto(JSON.parse(d.pick)); return renderSection(); }
+  if (d.pick) {
+    const p = JSON.parse(d.pick); togglePhoto(p); const on = s.bg.photos.some((x) => x.id === p.id);
+    el.setAttribute('aria-pressed', on); el.innerHTML = on ? `<span class="ok">${MARK.check}</span>` : '';
+    const tab = $('[data-bgtab=mine]'); if (tab) tab.innerHTML = `My photos&nbsp;&nbsp;${s.bg.photos.length}/${MAX_PHOTOS}`;
+    return;
+  }
   if (d.bgtab) { ui.bgTab = d.bgtab; return renderSection(); }
   if (d.place) { s.weather.place = JSON.parse(d.place); ui.places = null; save(); render(); renderSection(); return refreshWeather(true); }
   if (d.uchip) { ui.uq = d.uchip; ui.results = null; const f = $('[data-usearch] input'); if (f) f.value = d.uchip; syncChips('data-uchip', ui.uq); return fillUnsplash(true); }
@@ -1337,6 +1505,8 @@ document.addEventListener('click', (e) => {
     if (d.tog === 'search.remember' && s.search.remember) try { localStorage.removeItem(RECENT_KEY); } catch (err) { /* storage blocked */ }
     set(d.tog, !get(d.tog)); el.classList.toggle('on', !!get(d.tog)); el.setAttribute('aria-checked', !!get(d.tog));
     if (d.tog === 'weather.show') refreshWeather();
+    // Hiding the timer takes its controls away, so it can't be left running (it would chime with no way to stop it).
+    if (d.tog === 'focus.show' && !s.focus.show) { ui.focusOpen = false; platform.timerAlarm(tReset()); audio.stop(); }
     save(); render(); applyBg(); return settle();
   }
   const i = +d.i;
@@ -1357,7 +1527,7 @@ document.addEventListener('click', (e) => {
     case 'bang-off': setBang(null); return $('[data-search] input').focus();
     case 'clear-recent': writeRecent([]); return renderSection();
     case 'close': return $('[data-scrim=dialog]') ? closeDialog() : closeLayer();
-    case 'notes': s.notes.open = !s.notes.open; if (s.notes.open) ui.focusOpen = false; save(); ui.notesEnter = s.notes.open; render(); ui.notesEnter = false; if (s.notes.open) { const all = $$('.notes textarea'); if (all.length) focusNote(+all.at(-1).dataset.note, true); } else $('[data-act=notes]')?.focus(); return;
+    case 'notes': return toggleNotes();
     case 'add': e.preventDefault(); return editFav(-1);
     case 'icon-reset': ui.ficon = null; return previewIcon();
     case 'fcancel': ui.fedit = null; ui.ferr = ''; renderSection(); return $('.win [data-act=add]')?.focus();
@@ -1366,7 +1536,7 @@ document.addEventListener('click', (e) => {
     case 'retry-wallhaven': return fillWallhaven(true);
     case 'edit': e.preventDefault(); return editFav(i);
     case 'remove': if ($('[data-scrim=dialog]')) closeDialog(); return removeFav(i);
-    case 'ntab': ui.notesTab = d.val; render(); return $(`[data-act=ntab][data-val=${d.val}]`)?.focus();
+    case 'ntab': ui.notesTab = d.val; render(); $('.notes-b').scrollTop = 0; return $(`[data-act=ntab][data-val=${d.val}]`)?.focus();
     case 'twist': { const it = s.notes.items[i]; it.o = !it.o; save(); render(); return $(`[data-act=twist][data-i="${i}"]`)?.focus(); }
     case 'tfill': s.notes.items.splice(i + 1, 0, { t: '', d: false, k: false, c: true }); save(); render(); return focusNote(i + 1);
     case 'clear-done': {
@@ -1378,9 +1548,10 @@ document.addEventListener('click', (e) => {
     case 'next-photo': showNext(); return renderSection();
     case 'move': {
       const to = i + +d.dir; if (to < 0 || to >= s.favs.length) return;
-      const [f] = s.favs.splice(i, 1); s.favs.splice(to, 0, f); changed();
+      const [f] = s.favs.splice(i, 1); s.favs.splice(to, 0, f); ui.fedit = null; changed();
       return $(`[data-act=move][data-i="${to}"][data-dir="${d.dir}"]`)?.focus() || $(`[data-act=move][data-i="${to}"]`)?.focus();
     }
+    case 'more-photos': return loadMore(d.val);
     case 'retry-unsplash': return fillUnsplash(true);
     case 'save-color': {
       const c = s.bg.color; if (saveState(c).disabled) return;
@@ -1399,6 +1570,12 @@ document.addEventListener('focusout', (e) => {
   view.innerHTML = h; h.includes('class="chip') ? view.removeAttribute('aria-hidden') : view.setAttribute('aria-hidden', 'true');
   const tab = $('[data-act=ntab][data-val=links]'), n = allLinks().length;
   if (tab) tab.textContent = n ? `Links ${n}` : 'Links';
+});
+// In Settings › Background, pasting an image or a photo's link adds it, wherever the focus is.
+document.addEventListener('paste', (e) => {
+  if (!$('.win') || ui.sec !== 'Background' || s.bg.mode !== 'photo' || e.target.closest?.('input, textarea')) return;
+  const files = [...e.clipboardData.files], l = photoLink(e.clipboardData.getData('text/plain'));
+  if (l?.src) { e.preventDefault(); addLink(l); } else if (files.length) { e.preventDefault(); handleFiles(files); }
 });
 document.addEventListener('paste', (e) => {
   const t = e.target; if (t.dataset?.note == null) return;
@@ -1435,6 +1612,9 @@ document.addEventListener('submit', (e) => {
     if (!sg.bang && /^!\w*$/.test(q) && sg.opts[0]?.bang) return useBang(sg.opts[0].bang);
     closeSugg(); runSearch(q);
   } else if (f.matches('[data-favrow]')) { saveFav(f);
+  } else if (f.matches('[data-linkform]')) { const l = photoLink(f.q.value); if (f.q.value.trim()) addLink(l || { src: null });
+  } else if (f.matches('[data-usearch], [data-wsearch]') && /^(https?:\/\/|(www\.)?(unsplash\.com|wallhaven\.cc|whvn\.cc)\/)/i.test(f.q.value.trim())) {
+    clearTimeout(ui.typing); const l = photoLink(f.q.value); f.q.value = f.matches('[data-usearch]') ? ui.uq : ui.wq; addLink(l || { src: null }); // a link is never sent as a search
   } else if (f.matches('[data-usearch]')) { clearTimeout(ui.typing); ui.uq = f.q.value.trim(); ui.results = null; syncChips('data-uchip', ui.uq); fillUnsplash(true); }
   else if (f.matches('[data-place-q]')) {
     const q = f.q.value.trim(); if (q.length < 2) return;
@@ -1454,7 +1634,7 @@ document.addEventListener('change', (e) => {
   if (t.dataset.fsound != null) {
     s.focus.sound = t.value; save();
     t.value === 'off' ? audio.stop() : audio.play(t.value, s.focus.vol);
-    const v = $('[data-fvol]'); if (v) v.disabled = t.value === 'off';
+    $('.fsnd')?.classList.toggle('off', t.value === 'off' && !s.focus.chime);
   }
   if (t.dataset.noteChk != null) { s.notes.items[+t.dataset.noteChk].d = t.checked; save(); setTimeout(render, 180); }
   if (t.dataset.file != null) handleFiles(t.files);
@@ -1501,7 +1681,6 @@ document.addEventListener('input', (e) => {
     else html.style.setProperty(t.dataset.range === 'bg.frost' ? '--frost' : '--dim', t.value);
   }
   if (t.dataset.hex != null) { const h = normHex(t.value); if (h) setColor(h, 'hex'); }
-  if (t.dataset.fvol != null) { s.focus.vol = +t.value; audio.vol(+t.value); save(false); }
   if (t.dataset.text) { set(t.dataset.text, t.value); save(false); clearTimeout(ui.textT); ui.textT = setTimeout(render, 250); }
   if (t.dataset.picker != null) setColor(t.value.toLowerCase(), 'picker');
 });
@@ -1565,7 +1744,7 @@ document.addEventListener('keydown', (e) => {
     if ($('#layer').innerHTML) return closeLayer();
     if (ui.mfEdit && t.closest?.('[data-mfform]')) { ui.mfEdit = false; render(); return $('.mf-t')?.focus(); }
     if (ui.focusOpen) { ui.focusOpen = false; render(); return $('[data-act=focus]')?.focus(); }
-    if (s.notes.open) { s.notes.open = false; save(); render(); }
+    if (s.notes.open) toggleNotes(false);
     return;
   }
   if (e.key === 'Tab' && $('#layer').innerHTML) {
@@ -1573,8 +1752,9 @@ document.addEventListener('keydown', (e) => {
     if (f.length && e.shiftKey && document.activeElement === f[0]) { e.preventDefault(); f.at(-1).focus(); }
     else if (f.length && !e.shiftKey && document.activeElement === f.at(-1)) { e.preventDefault(); f[0].focus(); }
   }
-  if (typing || e.metaKey || e.ctrlKey || e.altKey) return;
+  if (typing || e.metaKey || e.ctrlKey || e.altKey || $('#layer').innerHTML) return; // the page behind a window is inert
   if (e.key === ',') { e.preventDefault(); openSettings(null, true); }
+  if ((e.key === 'n' || e.key === 'N') && s.notes.show) { e.preventDefault(); return toggleNotes(); }
   if ((e.key === 'f' || e.key === 'F') && s.focus.show) { e.preventDefault(); return toggleFocus(); }
   if (e.key === '/') { const q = $('[data-search] input'); if (q) { e.preventDefault(); q.focus(); } }
 });
@@ -1584,21 +1764,30 @@ document.addEventListener('dragstart', (e) => { const r = e.target.closest?.('[d
 document.addEventListener('dragover', (e) => {
   if (e.target.closest('[data-drag]') && ui.drag != null) e.preventDefault();
   const drop = e.target.closest('[data-drop]'); if (drop) { e.preventDefault(); drop.classList.add('over'); }
+  // A file that misses the grid would otherwise open in place of the new tab.
+  else if (e.dataTransfer?.types.includes('Files')) { e.preventDefault(); e.dataTransfer.dropEffect = 'none'; }
 });
 document.addEventListener('dragleave', (e) => e.target.closest?.('[data-drop]')?.classList.remove('over'));
 document.addEventListener('drop', (e) => {
   const r = e.target.closest('[data-drag]');
   if (r && ui.drag != null) {
-    e.preventDefault(); const to = +r.dataset.drag, [f] = s.favs.splice(ui.drag, 1); s.favs.splice(to, 0, f); ui.drag = null; changed(); return;
+    e.preventDefault(); const to = +r.dataset.drag, [f] = s.favs.splice(ui.drag, 1); s.favs.splice(to, 0, f); ui.drag = ui.fedit = null; changed(); return;
   }
-  if (e.target.closest('[data-drop]')) { e.preventDefault(); handleFiles(e.dataTransfer.files); }
+  if (e.target.closest('[data-drop]')) {
+    e.preventDefault(); e.target.closest('[data-drop]').classList.remove('over');
+    // An image dragged from unsplash.com or wallhaven.cc: take the full-size original, not the thumbnail.
+    const l = photoLink(e.dataTransfer.getData('text/uri-list').split('\n')[0]);
+    if (l?.src || (l && !e.dataTransfer.files.length)) addLink(l); else handleFiles(e.dataTransfer.files);
+  }
 });
 document.addEventListener('dragend', () => { ui.drag = null; document.querySelector('.dragging')?.classList.remove('dragging'); });
 async function handleFiles(files) {
-  const free = MAX_PHOTOS - s.bg.photos.length, list = [...files].filter((f) => f.type.startsWith('image/')).slice(0, free);
-  if (!list.length) return;
+  const free = MAX_PHOTOS - s.bg.photos.length, images = [...files].filter((f) => f.type.startsWith('image/')), list = images.slice(0, free);
+  if (!images.length) return files.length ? toast('Only images can be added. Use a JPG, PNG or WebP image.') : undefined;
+  if (!list.length) return toast(`Your set has ${MAX_PHOTOS} photos. Remove one to add another.`);
   toast(`Adding ${count(list.length, 'photo', 'photos')}…`);
   for (const file of list) { try { togglePhoto(await fromUpload(file)); } catch (e) { toast(`Unable to read ${file.name}. Use a JPG, PNG or WebP image.`); } }
+  if (images.length > list.length) toast(`Added ${list.length} of ${images.length}. A set holds ${MAX_PHOTOS} photos.`);
   ui.bgTab = 'mine'; renderSection();
 }
 
@@ -1629,6 +1818,7 @@ document.addEventListener('pointerdown', (e) => {
 });
 document.addEventListener('pointermove', (e) => {
   if (!sl) return;
+  if (!sl.el.isConnected) { sl = null; return; } // the page redrew under the pointer
   if (!sl.moved) { if (Math.abs(e.clientX - sl.x0) < 3) return; sl.moved = true; sl.el.classList.add('drag'); }
   slideTo(e.clientX);
 });
@@ -1665,7 +1855,9 @@ function editSlider(el) {
   box.addEventListener('blur', () => finish(true));
 }
 
+if (!window.__lumenPreset) s.notes.open = false; // it covers part of the page, so a new tab starts without it
 render();
+{ const t = tGet(); if (t.kind === 'pomo' && t.run && t.end > Date.now()) platform.timerAlarm(t); } // an extension update clears alarms
 applyBg().then(() => { booted = true; });
 if (window.__lumenAfter) setTimeout(window.__lumenAfter, 60);
 if (s.search.focus) $('[data-search] input')?.focus();
